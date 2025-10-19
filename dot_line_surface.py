@@ -25,19 +25,27 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     bl_category = 'View'
 
     # 内部变量
-
     line_object = None
     hit_location = Vector()
-    length = 1.0
-    line_direction = Vector()
 
-    STATE_NONE = "STATE_NONE"
-    STATE_CHOOSE_POINT = "STATE_CHOOSE_POINT"
-    STATE_EXTRUDE_LINE = "STATE_EXTRUDE_LINE"
-    STATE_EXTRUDE_SURFACE = "STATE_EXTRUDE_SURFACE"
+    length = 1.0
+
+    # 挤出点线面的方向
+    line_direction = Vector()
+    surface_direction = Vector()
+    cube_direction = Vector()
+
+    STATE_NONE = "STATE_NONE"                           # 非处理状态
+    STATE_CHOOSE_POINT = "STATE_CHOOSE_POINT"           # 等待选取初始点
+    STATE_EXTRUDE_LINE = "STATE_EXTRUDE_LINE"           # 挤出线
+    STATE_EXTRUDE_SURFACE = "STATE_EXTRUDE_SURFACE"     # 挤出面
+    STATE_EXTRUDE_CUBE = "STATE_EXTRUDE_CUBE"           # 挤出立方体
+
     state = STATE_NONE
 
     def modal(self, context, event):
+
+        # 管理模态的转换
         if event.type in {'LEFTMOUSE'} and event.value == 'PRESS':
             if self.state == self.STATE_CHOOSE_POINT:
                 result, hit_location, hit_normal = self.raycast_surface(context, event)
@@ -49,11 +57,20 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
 
             elif self.state == self.STATE_EXTRUDE_LINE:
                 self.state = self.STATE_EXTRUDE_SURFACE
-                self.report({'INFO'},f"line is confirmed, extrude surface now")
-                self.update_object()
+                self.report({'INFO'},f"开始挤出面")
+                self.line_to_surface()
+                return {'RUNNING_MODAL'}
 
             elif self.state == self.STATE_EXTRUDE_SURFACE:
-                self.report({'INFO'},f"line is confirmed")
+                self.state = self.STATE_EXTRUDE_CUBE
+                self.report({'INFO'},f"开始挤出立方体")
+                self.surface_to_cube()
+                return {'RUNNING_MODAL'}
+            elif self.state == self.STATE_EXTRUDE_SURFACE:
+                self.report({'INFO'},f"操作完成")
+                self.state = self.STATE_NONE
+                return {'FINISHED'}
+            else:
                 return {'FINISHED'}
 
 
@@ -80,7 +97,40 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         # 进入模态模式
         context.window_manager.modal_handler_add(self)
         self.report({"INFO"},"执行点线面操作，鼠标左键点击选择初始点")
+        self.get_viewport_direction(context)
         return {'RUNNING_MODAL'}
+
+
+    def get_viewport_direction(self,context):
+        # 检查是否有有效的3D视图空间数据
+        if not hasattr(context, 'space_data') or not context.space_data:
+            return None
+
+        space_data = context.space_data
+
+        # 确保是3D视图
+        if space_data.type != 'VIEW_3D':
+            return None
+
+        # 获取区域3D数据
+        rv3d = space_data.region_3d
+        if not rv3d:
+            return None
+
+        # 从视图矩阵的逆矩阵中提取方向向量
+        view_matrix_inv = rv3d.view_matrix.inverted()
+
+        # 提取方向向量并归一化
+        right_dir = Vector((view_matrix_inv[0][0], view_matrix_inv[1][0], view_matrix_inv[2][0])).normalized()
+        up_dir = Vector((view_matrix_inv[0][1], view_matrix_inv[1][1], view_matrix_inv[2][1])).normalized()
+        forward_dir = Vector((view_matrix_inv[0][2], view_matrix_inv[1][2], view_matrix_inv[2][2])).normalized()
+
+        self.report({"INFO"},f"viewport dirction right_dir: {right_dir}, up_dir: {up_dir}, forward_dir: {forward_dir}")
+
+        self.line_direction = right_dir
+        self.surface_direction = up_dir
+        self.cube_direction = forward_dir
+
 
     def raycast_surface(self, context, event):
         """执行射线检测获取表面信息"""
@@ -101,9 +151,7 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
 
     def create_line(self, context):
         """创建线段对象"""
-        direction = Vector((0, 0, 1))
-
-        self.line_direction = direction
+        direction = self.line_direction
         end_point = self.hit_location + direction * self.length
 
         # 创建网格数据
@@ -125,41 +173,84 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         self.line_object.display_type = 'WIRE'
         self.line_object.show_in_front = True
 
+    def line_to_surface(self):
+        direction = self.surface_direction
+        mesh = self.line_object.data
+        new_vert_0 = mesh.vertices[0].co.copy()
+        new_vert_0 += direction * self.length
+        new_vert_1 = mesh.vertices[1].co.copy()
+        new_vert_1 += direction * self.length
+
+        mesh.vertices.add(2)
+        mesh.vertices[-2].co = new_vert_0
+        mesh.vertices[-1].co = new_vert_1
+
+        mesh.edges.add(3)
+        mesh.edges[-1].vertices = [2,3]
+        mesh.edges[-2].vertices = [0,2]
+        mesh.edges[-3].vertices = [1,3]
+        mesh.update()
+
+    def surface_to_cube(self):
+        direction = self.cube_direction
+        mesh = self.line_object.data
+
+        for i in range(0,4):
+            new_vert = mesh.vertices[i].co.copy()
+            new_vert += direction * self.length
+            mesh.vertices.add(1)
+            mesh.vertices[-1].co = new_vert
+
+        mesh.edges.add(8)
+        mesh.edges[-1].vertices = [6,7]
+        mesh.edges[-2].vertices = [4,6]
+        mesh.edges[-3].vertices = [5,7]
+        mesh.edges[-4].vertices = [4,5]
+
+        mesh.edges[-5].vertices = [0,4]
+        mesh.edges[-6].vertices = [1,5]
+        mesh.edges[-7].vertices = [2,6]
+        mesh.edges[-8].vertices = [3,7]
+
+        mesh.update()
+
+
     def update_object(self):
         if not self.line_object or not self.line_object.data:
             return
 
+        # 更新顶点位置
+        mesh = self.line_object.data
 
         if self.state == self.STATE_EXTRUDE_LINE:
             direction = self.line_direction
             end_point = self.hit_location + direction * self.length
 
-            # 更新顶点位置
-            mesh = self.line_object.data
             if len(mesh.vertices) >= 2:
                 mesh.vertices[0].co = self.hit_location
                 mesh.vertices[1].co = end_point
                 mesh.update()
 
         elif self.state == self.STATE_EXTRUDE_SURFACE:
-            print("new surface")
-            mesh = self.line_object.data
-
-
+            direction = self.surface_direction
             new_vert_1 = mesh.vertices[0].co.copy()
-            new_vert_1.x += 10
+            new_vert_1 += direction * self.length
             new_vert_2 = mesh.vertices[1].co.copy()
-            new_vert_2.x += 10
+            new_vert_2 += direction * self.length
+            if len(mesh.vertices) >= 4:
+                mesh.vertices[2].co = new_vert_1
+                mesh.vertices[3].co = new_vert_2
+                mesh.update()
 
-            mesh.vertices.add(2)
-            mesh.vertices[-2].co = new_vert_1
-            mesh.vertices[-1].co = new_vert_2
+        elif self.state == self.STATE_EXTRUDE_CUBE:
+            direction = self.cube_direction
+            for i in range(0,4):
+                new_vert = mesh.vertices[i].co.copy()
+                new_vert += direction * self.length
+                mesh.vertices[4+i].co = new_vert
 
-            mesh.edges.add(3)
-            mesh.edges[-1].vertices = [2,3]
-            mesh.edges[-2].vertices = [0,2]
-            mesh.edges[-3].vertices = [1,3]
             mesh.update()
+
 
     def finish_operation(self, context):
         """完成操作，设置最终属性"""
