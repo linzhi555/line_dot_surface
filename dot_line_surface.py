@@ -3,11 +3,11 @@
 使用方法：
 1. 触发操作：快捷键 shift+crtl+l 或者 侧边栏 -> MyAddons -> 点线面操作按钮
 2. 鼠标左键点击一个面的一个点作为基础点, 会创建一个基础线段
-, 此时进入挤出线段状态，使用鼠标滚轮调整线段长度
+   , 此时进入挤出线段状态，使用鼠标滚轮调整线段长度
 3. 再次点击鼠标左键，进入挤出面状态，鼠标滚轮调整挤出面的宽度
 4. 再次点击 鼠标左键，进入挤出体状态，鼠标滚轮调整挤出体的高度
-5. 在上述挤出线段，挤出面状态，挤出体状态人意状态按下Esc则放弃该操作
-6. 在上述挤出线段，挤出面状态，挤出体状态人意状态按下鼠标右键则在该阶段提前结束
+5. 在上述挤出线段，挤出面状态，挤出体状态三个状态下，按下Esc则放弃该操作
+6. 在上述挤出线段，挤出面状态，挤出体状态三个状态下，按下鼠标右键则在该阶段提前结束
 """
 
 
@@ -27,10 +27,10 @@ from mathutils import Vector
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from bpy.props import FloatProperty, BoolProperty, EnumProperty
 from mathutils.geometry import intersect_line_plane
-class LINE_OT_extrude_perpendicular(bpy.types.Operator):
+class MYADDONS_OT_dot_line_surface(bpy.types.Operator):
     """执行点线面操作"""
-    bl_idname = "view3d.line_operator"
-    bl_label = "Tool Operator"
+    bl_idname = "myaddons.dot_line_surface"
+    bl_label = "Dot Line Surface Operator"
     bl_description = "创建垂直于射线表面的线段并设置长度"
     bl_options = {'REGISTER', 'UNDO'}
     bl_category = 'View'
@@ -355,7 +355,7 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         bpy.ops.object.select_all(action='DESELECT')
 
 
-class MODAL_PT_modal_ui(bpy.types.Panel):
+class MYADDONS_PT_modal_ui(bpy.types.Panel):
     bl_label = "我的插件"
     bl_idname = "MODAL_PT_modal_ui"
     bl_space_type = 'VIEW_3D'
@@ -369,7 +369,7 @@ class MODAL_PT_modal_ui(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         layout.label(text="基础操作:")
-        layout.operator("view3d.line_operator", text="点线面操作")
+        layout.operator("myaddons.dot_line_surface", text="点线面操作")
 
 def register_keymaps():
     wm = bpy.context.window_manager
@@ -377,7 +377,7 @@ def register_keymaps():
     if kc:
         km = kc.keymaps.new(name='3D View', space_type='VIEW_3D')
         kmi = km.keymap_items.new(
-            LINE_OT_extrude_perpendicular.bl_idname,
+            MYADDONS_OT_dot_line_surface.bl_idname,
             'L', 'PRESS', ctrl=True, shift=True
         )
 
@@ -388,12 +388,12 @@ def unregister_keymaps():
         km = kc.keymaps.get('3D View')
         if km:
             for kmi in km.keymap_items:
-                if kmi.idname == LINE_OT_extrude_perpendicular.bl_idname:
+                if kmi.idname == MYADDONS_OT_dot_line_surface.bl_idname:
                     km.keymap_items.remove(kmi)
 
 classes = (
-    LINE_OT_extrude_perpendicular,
-    MODAL_PT_modal_ui,
+    MYADDONS_OT_dot_line_surface,
+    MYADDONS_PT_modal_ui,
 )
 
 
