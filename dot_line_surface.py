@@ -1,3 +1,16 @@
+"""
+执行点线面操作插件
+使用方法：
+1. 触发操作：快捷键 shift+crtl+l 或者 侧边栏 -> MyAddons -> 点线面操作按钮
+2. 鼠标左键点击一个面的一个点作为基础点, 会创建一个基础线段
+, 此时进入挤出线段状态，使用鼠标滚轮调整线段长度
+3. 再次点击鼠标左键，进入挤出面状态，鼠标滚轮调整挤出面的宽度
+4. 再次点击 鼠标左键，进入挤出体状态，鼠标滚轮调整挤出体的高度
+5. 在上述挤出线段，挤出面状态，挤出体状态人意状态按下Esc则放弃该操作
+6. 在上述挤出线段，挤出面状态，挤出体状态人意状态按下鼠标右键则在该阶段提前结束
+"""
+
+
 bl_info = {
     "name": "点线面操作",
     "author": "LinZhiqiang",
@@ -7,8 +20,6 @@ bl_info = {
     "description": "执行点线面操作",
     "category": "Object",
 }
-
-
 
 import bpy
 import bmesh
@@ -44,8 +55,7 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     state = STATE_NONE
 
     def modal(self, context, event):
-
-        # 管理模态的转换
+        """ 管理operator的模态切换 """
         if event.type in {'LEFTMOUSE'} and event.value == 'PRESS':
             if self.state == self.STATE_CHOOSE_POINT:
                 result, hit_location, hit_normal = self.raycast_surface(context, event)
@@ -67,19 +77,25 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
                 self.surface_to_cube()
                 return {'RUNNING_MODAL'}
             elif self.state == self.STATE_EXTRUDE_CUBE:
-                self.report({'INFO'},f"操作完成")
                 self.finish_operation(context)
-                self.state = self.STATE_NONE
                 return {'FINISHED'}
             else:
                 return {'FINISHED'}
 
 
         # 处理取消操作
-        elif event.type in {'RIGHTMOUSE', 'ESC'}:
-            if event.value == 'PRESS':
-                self.cancel_operation(context)
-                return {'CANCELLED'}
+        elif event.type in {'ESC'} and event.value == 'PRESS':
+            self.cancel_operation(context)
+            return {'CANCELLED'}
+
+        # 处理中途结束的指令
+        elif event.type in {'RIGHTMOUSE'} and event.value == 'PRESS':
+            if self.state in {self.STATE_EXTRUDE_CUBE,self.STATE_EXTRUDE_LINE,self.STATE_EXTRUDE_SURFACE}:
+                self.finish_operation(context)
+                return {'FINISHED'}
+            else:
+                return {'RUNNING_MODAL'}
+
 
         # 处理属性调整
         elif event.type in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:
@@ -103,7 +119,8 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
 
 
     def get_viewport_direction(self,context):
-        # 检查是否有有效的3D视图空间数据
+        """根据viewport获取当前和屏幕正交平行或垂直的三个方向向量（右，上，前）"""
+
         if not hasattr(context, 'space_data') or not context.space_data:
             return None
 
@@ -126,7 +143,8 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         up_dir = Vector((view_matrix_inv[0][1], view_matrix_inv[1][1], view_matrix_inv[2][1])).normalized()
         forward_dir = Vector((view_matrix_inv[0][2], view_matrix_inv[1][2], view_matrix_inv[2][2])).normalized()
 
-        self.report({"INFO"},f"viewport dirction right_dir: {right_dir}, up_dir: {up_dir}, forward_dir: {forward_dir}")
+
+        #self.report({"INFO"},f"viewport dirction right_dir: {right_dir}, up_dir: {up_dir}, forward_dir: {forward_dir}")
 
         self.line_direction = right_dir
         self.surface_direction = up_dir
@@ -151,29 +169,25 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         return result, location, normal
 
     def create_line(self, context):
-        """创建线段对象"""
+        """创建基准线段对象"""
         direction = self.line_direction
         end_point = self.hit_location + direction * self.length
 
-        # 创建网格数据
         mesh = bpy.data.meshes.new("MyObjectMesh")
         mesh.from_pydata([self.hit_location, end_point], [(0, 1)], [])
 
-        # 创建对象
         self.line_object = bpy.data.objects.new("MyObject", mesh)
 
-        # 链接到场景
         context.collection.objects.link(self.line_object)
 
-        # 设置为活动对象
         context.view_layer.objects.active = self.line_object
         self.line_object.select_set(True)
 
-        # 设置显示属性
         self.line_object.display_type = 'WIRE'
         self.line_object.show_in_front = True
 
     def line_to_surface(self):
+        """将线对象转换为面"""
         direction = self.surface_direction
         mesh = self.line_object.data
 
@@ -202,9 +216,11 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         new_face = bm.faces.new((v_a, v_b, v_d, v_c))
 
         bm.to_mesh(mesh)
+        bm.free()
         mesh.update()
 
     def surface_to_cube(self):
+        """将面对象转换为体"""
         direction = self.cube_direction
         mesh = self.line_object.data
 
@@ -235,9 +251,11 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         )
 
         bm.to_mesh(mesh)
+        bm.free()
         mesh.update()
 
     def update_object(self):
+        """ 根据self.length在不同状态下改变挤出的数值 """
         if not self.line_object or not self.line_object.data:
             return
 
@@ -287,11 +305,15 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
             self.report({"INFO"},f"当前体挤出数值: {self.length}")
 
         bm.to_mesh(mesh)
+        bm.free()
         mesh.update()
 
 
     def finish_operation(self, context):
         """完成操作，设置最终属性"""
+
+        self.report({'INFO'},f"操作完成")
+        self.state = self.STATE_NONE
         if self.line_object:
 
             self.line_object.show_in_front = False
