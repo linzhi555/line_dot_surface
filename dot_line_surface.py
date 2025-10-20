@@ -28,7 +28,7 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     line_object = None
     hit_location = Vector()
 
-    length = 1.0
+    length = 5.0
 
     # 挤出点线面的方向
     line_direction = Vector()
@@ -68,6 +68,7 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
             elif self.state == self.STATE_EXTRUDE_SURFACE:
                 self.report({'INFO'},f"操作完成")
+                self.finish_operation()
                 self.state = self.STATE_NONE
                 return {'FINISHED'}
             else:
@@ -161,7 +162,6 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         # 创建对象
         self.line_object = bpy.data.objects.new("MyObject", mesh)
 
-
         # 链接到场景
         context.collection.objects.link(self.line_object)
 
@@ -176,44 +176,66 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     def line_to_surface(self):
         direction = self.surface_direction
         mesh = self.line_object.data
-        new_vert_0 = mesh.vertices[0].co.copy()
-        new_vert_0 += direction * self.length
-        new_vert_1 = mesh.vertices[1].co.copy()
-        new_vert_1 += direction * self.length
 
-        mesh.vertices.add(2)
-        mesh.vertices[-2].co = new_vert_0
-        mesh.vertices[-1].co = new_vert_1
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
 
-        mesh.edges.add(3)
-        mesh.edges[-1].vertices = [2,3]
-        mesh.edges[-2].vertices = [0,2]
-        mesh.edges[-3].vertices = [1,3]
+
+        target_edge = bm.edges[0]
+
+        v_a = target_edge.verts[0]
+        v_b = target_edge.verts[1]
+
+        new_co_c = v_a.co + self.surface_direction * self.length
+        v_c = bm.verts.new(new_co_c)
+
+        new_co_d = v_b.co + self.surface_direction * self.length
+        v_d = bm.verts.new(new_co_d)
+
+        e_c = bm.edges.new((v_c, v_d))
+        e_ac = bm.edges.new((v_a, v_c))
+        e_bd = bm.edges.new((v_b, v_d))
+
+        new_face = bm.faces.new((v_a, v_b, v_d, v_c))
+
+        bm.to_mesh(mesh)
         mesh.update()
 
     def surface_to_cube(self):
         direction = self.cube_direction
         mesh = self.line_object.data
 
-        for i in range(0,4):
-            new_vert = mesh.vertices[i].co.copy()
-            new_vert += direction * self.length
-            mesh.vertices.add(1)
-            mesh.vertices[-1].co = new_vert
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
 
-        mesh.edges.add(8)
-        mesh.edges[-1].vertices = [6,7]
-        mesh.edges[-2].vertices = [4,6]
-        mesh.edges[-3].vertices = [5,7]
-        mesh.edges[-4].vertices = [4,5]
+        ret = bmesh.ops.extrude_face_region(
+            bm,
+            geom=[bm.faces[0]]
+        )
 
-        mesh.edges[-5].vertices = [0,4]
-        mesh.edges[-6].vertices = [1,5]
-        mesh.edges[-7].vertices = [2,6]
-        mesh.edges[-8].vertices = [3,7]
+        new_geom = ret['geom'] # 获取所有新创建的元素
+        new_verts = [e for e in new_geom if isinstance(e, bmesh.types.BMVert)]
 
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+
+        move_vector = self.cube_direction * self.length
+
+        bmesh.ops.translate(
+                bm,
+                verts = new_verts,
+                vec = move_vector
+        )
+
+        bm.to_mesh(mesh)
         mesh.update()
-
 
     def update_object(self):
         if not self.line_object or not self.line_object.data:
@@ -222,41 +244,58 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         # 更新顶点位置
         mesh = self.line_object.data
 
-        if self.state == self.STATE_EXTRUDE_LINE:
-            direction = self.line_direction
-            end_point = self.hit_location + direction * self.length
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
 
-            if len(mesh.vertices) >= 2:
-                mesh.vertices[0].co = self.hit_location
-                mesh.vertices[1].co = end_point
-                mesh.update()
+
+        if self.state == self.STATE_EXTRUDE_LINE:
+            delta_length = self.length - (bm.verts[1].co-bm.verts[0].co).length
+            verts = [bm.verts[1]]
+            move_vector = self.line_direction * delta_length
+            bmesh.ops.translate(
+                bm,
+                verts = verts,
+                vec = move_vector
+            )
+            self.report({"INFO"},f"当前线挤出数值: {self.length}")
+
 
         elif self.state == self.STATE_EXTRUDE_SURFACE:
-            direction = self.surface_direction
-            new_vert_1 = mesh.vertices[0].co.copy()
-            new_vert_1 += direction * self.length
-            new_vert_2 = mesh.vertices[1].co.copy()
-            new_vert_2 += direction * self.length
-            if len(mesh.vertices) >= 4:
-                mesh.vertices[2].co = new_vert_1
-                mesh.vertices[3].co = new_vert_2
-                mesh.update()
+            delta_length = self.length - (bm.verts[2].co-bm.verts[0].co).length
+            verts = [bm.verts[2], bm.verts[3]]
+            move_vector = self.surface_direction * delta_length
+            bmesh.ops.translate(
+                bm,
+                verts = verts,
+                vec = move_vector
+            )
+            self.report({"INFO"},f"当前面挤出数值: {self.length}")
+
 
         elif self.state == self.STATE_EXTRUDE_CUBE:
-            direction = self.cube_direction
-            for i in range(0,4):
-                new_vert = mesh.vertices[i].co.copy()
-                new_vert += direction * self.length
-                mesh.vertices[4+i].co = new_vert
 
-            mesh.update()
+            delta_length = self.length - (bm.verts[4].co-bm.verts[0].co).length
+            verts = [bm.verts[4], bm.verts[5] , bm.verts[6] , bm.verts[7]]
+            move_vector = self.cube_direction * delta_length
+            bmesh.ops.translate(
+                bm,
+                verts = verts,
+                vec = move_vector
+            )
+            self.report({"INFO"},f"当前体挤出数值: {self.length}")
+
+        bm.to_mesh(mesh)
+        mesh.update()
 
 
     def finish_operation(self, context):
         """完成操作，设置最终属性"""
         if self.line_object:
             # 恢复正常显示
-            self.line_object.display_type = 'TEXTURED'
+            self.line_object.display_type = 'SOLID'
             self.line_object.show_in_front = False
 
             # 选择新创建的线段
