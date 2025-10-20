@@ -26,7 +26,7 @@ import bmesh
 from mathutils import Vector
 from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
 from bpy.props import FloatProperty, BoolProperty, EnumProperty
-
+from mathutils.geometry import intersect_line_plane
 class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     """执行点线面操作"""
     bl_idname = "view3d.line_operator"
@@ -58,8 +58,13 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         """ 管理operator的模态切换 """
         if event.type in {'LEFTMOUSE'} and event.value == 'PRESS':
             if self.state == self.STATE_CHOOSE_POINT:
-                result, hit_location, hit_normal = self.raycast_surface(context, event)
+                hit_location = self.raycast_surface(context, event)
                 self.hit_location = hit_location
+
+                if hit_location == None:
+                    self.report({'INFO'},f"选取点失败请重新选取")
+                    return {'RUNNING_MODAL'}
+
                 self.report({'INFO'},f"hit_location is {hit_location}")
                 self.state = self.STATE_EXTRUDE_LINE
                 self.create_line(context)
@@ -152,7 +157,10 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
 
 
     def raycast_surface(self, context, event):
-        """执行射线检测获取表面信息"""
+        """
+        执行射线检测获取基准点
+        如果射线被物体的面阻挡则选择阻挡点，否则选取与xy平面的交点
+        """
         # 获取鼠标位置
         mouse_pos = Vector((event.mouse_region_x, event.mouse_region_y))
 
@@ -166,7 +174,23 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         result, location, normal, index, object, matrix = context.scene.ray_cast(
             depsgraph, ray_origin, ray_vector
         )
-        return result, location, normal
+
+        if result:
+            return location
+
+
+        # 没有物体被射中，使用 xy地面作为基准点选取面
+        plane_point = Vector((0.0, 0.0, 0.0))
+        plane_normal = Vector((0.0, 0.0, 1.0))
+
+        hit_location = intersect_line_plane(
+            ray_origin,
+            ray_origin + ray_vector,  # 射线上的另一点
+            plane_point,
+            plane_normal
+        )
+
+        return hit_location
 
     def create_line(self, context):
         """创建基准线段对象"""
