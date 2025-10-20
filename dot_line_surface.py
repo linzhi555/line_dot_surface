@@ -66,9 +66,9 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
                 self.report({'INFO'},f"开始挤出立方体")
                 self.surface_to_cube()
                 return {'RUNNING_MODAL'}
-            elif self.state == self.STATE_EXTRUDE_SURFACE:
+            elif self.state == self.STATE_EXTRUDE_CUBE:
                 self.report({'INFO'},f"操作完成")
-                self.finish_operation()
+                self.finish_operation(context)
                 self.state = self.STATE_NONE
                 return {'FINISHED'}
             else:
@@ -241,7 +241,6 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
         if not self.line_object or not self.line_object.data:
             return
 
-        # 更新顶点位置
         mesh = self.line_object.data
 
         bm = bmesh.new()
@@ -294,11 +293,10 @@ class LINE_OT_extrude_perpendicular(bpy.types.Operator):
     def finish_operation(self, context):
         """完成操作，设置最终属性"""
         if self.line_object:
-            # 恢复正常显示
-            self.line_object.display_type = 'SOLID'
-            self.line_object.show_in_front = False
 
-            # 选择新创建的线段
+            self.line_object.show_in_front = False
+            self.line_object.display_type = "SOLID"
+
             bpy.ops.object.select_all(action='DESELECT')
             self.line_object.select_set(True)
             context.view_layer.objects.active = self.line_object
